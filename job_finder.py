@@ -7,8 +7,8 @@ Pulls live openings straight from companies' own public job boards
 keys, no paid services, no LinkedIn scraping.
 
 Keeps every software developer role (backend, frontend, full-stack, mobile, data,
-ML, DevOps/SRE, QA/SDET, security, embedded) in India that someone with 1+ years
-can apply to, drops support/sales/hardware roles, and builds a static website:
+ML, DevOps/SRE, QA/SDET, security, embedded) in India asking 2 years of experience
+or less, drops support/sales/hardware roles, and builds a static website:
 
   <out>/index.html  - the job board page (filters, search, sort)
   <out>/jobs.csv    - same data for Excel / Google Sheets
@@ -69,7 +69,8 @@ SKILLS = {
     "react": 2, "next.js": 1, "full stack": 2, "full-stack": 2, "fullstack": 2,
 }
 
-MAX_YEARS_ALLOWED = 3     # drop roles whose stated minimum experience is above this
+MAX_YEARS_ALLOWED = 2     # keep only roles whose minimum experience asked is 2 years or less
+KEEP_UNSTATED = True      # keep postings that don't say how many years (False = hide them)
 YOUR_YEARS_EXPERIENCE = 1  # fit score is lowered a little for roles asking more
 
 CITY_NAMES = {  # keyword in location text -> city shown on the page
@@ -107,6 +108,7 @@ EXCLUDE_TITLE = re.compile(
     r"electrical|design verification|\bdft\b|\bpcb\b|thermal|manufacturing|"
     r"network (engineer|administrator)|\bnoc\b|data entry|technician", re.I)
 SENIOR_TITLE = re.compile(r"\bsenior\b|\bsr\.?\b", re.I)
+LEVEL2_TITLE = re.compile(r"\bii\b|sde[- ]?2\b|engineer[- ]?2\b|\bmts[- ]?2\b|\bl5\b", re.I)
 
 ROLE_CATEGORIES = [  # first match wins
     ("Mobile", r"\bmobile\b|android|\bios\b|flutter|react native|kotlin|swift"),
@@ -1034,6 +1036,18 @@ YEARS_RE = re.compile(
     r"(\d{1,2})\s*(?:\+|plus)?\s*(?:-|–|to)?\s*(\d{1,2})?\s*\+?\s*(?:years?|yrs?)", re.I)
 
 
+TITLE_YEARS_RE = re.compile(
+    r"(\d{1,2})\s*\+?\s*(?:-|–|to)?\s*(?:\d{1,2})?\s*\+?\s*(?:years?|yrs?)", re.I)
+
+
+def years_asked(title, description):
+    """Minimum years asked: a figure in the title wins, else the description."""
+    m = TITLE_YEARS_RE.search(title or "")
+    if m:
+        return int(m.group(1))
+    return min_years_required(description)
+
+
 def min_years_required(text):
     """Smallest 'N years' figure mentioned near experience wording, else None."""
     found = []
@@ -1106,11 +1120,15 @@ def filter_jobs(jobs, allow_remote):
             continue
         if not title_ok(j["title"]) or not in_location(j["location"], allow_remote):
             continue
-        yrs = min_years_required(j["description"])
+        yrs = years_asked(j["title"], j["description"])
         if yrs is not None and yrs > MAX_YEARS_ALLOWED:
             continue
-        if SENIOR_TITLE.search(j["title"]) and yrs is None:
-            continue                   # "Senior" with no stated years: almost always 4+
+        if yrs is None:
+            if not KEEP_UNSTATED:
+                continue
+            # Senior / level-2 titles that don't state years almost always want 3+.
+            if SENIOR_TITLE.search(j["title"]) or LEVEL2_TITLE.search(j["title"]):
+                continue
         seen.add(key)
         j["years"] = yrs
         j["category"] = category_of(j["title"])
@@ -1127,7 +1145,7 @@ def filter_jobs(jobs, allow_remote):
 def exp_bucket(y):
     if y is None:
         return "ns"
-    return "0-1" if y <= 1 else str(y)
+    return "0-1" if y <= 1 else "2"
 
 
 def write_csv(jobs, path):
@@ -1146,7 +1164,7 @@ PAGE = r"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>India SWE Job Board</title>
-<meta name="description" content="Software developer roles open to 1+ years experience at ~300 product companies in India. Refreshed every 10 minutes.">
+<meta name="description" content="Software developer roles asking 1–2 years of experience at ~300 product companies in India. Refreshed every 10 minutes.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232f5d50'/><text x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='monospace'>&lt;/&gt;</text></svg>">
 <style>
 :root{--bg:#f6f5f1;--fg:#1c1c1a;--mut:#67665f;--line:#e2e0d8;--card:#fff;--chip:#efede6;--acc:#2f5d50;--acc-fg:#fff;--hi:#2f7d4f;--mid:#a8730f;--lo:#8a8981;--new:#c2410c;--fit-fg:#fff}
@@ -1213,7 +1231,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;border-top:1px solid var(
 <header>
   <button class="theme" id="theme" type="button">Theme</button>
   <h1>Software developer jobs in India</h1>
-  <div class="sub">Roles open to 1+ years of experience at ~__NCOMP__ product companies, straight from their own careers pages. Support, sales and hardware roles are left out.</div>
+  <div class="sub">Roles asking up to 2 years of experience at ~__NCOMP__ product companies, straight from their own careers pages. Support, sales and hardware roles are left out.</div>
   <div class="stats">
     <div class="stat"><b id="sTotal">0</b><span>open roles</span></div>
     <div class="stat"><b id="sCos">0</b><span>companies hiring</span></div>
@@ -1228,7 +1246,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;border-top:1px solid var(
   </div>
   <div class="row" id="cats" role="group" aria-label="Role type"></div>
   <div class="row">
-    <select id="exp" aria-label="Experience asked"><option value="">Any experience</option><option value="0-1">Asks 0–1 yrs</option><option value="2">Asks 2 yrs</option><option value="3">Asks 3 yrs</option><option value="ns">Not stated</option></select>
+    <select id="exp" aria-label="Experience asked"><option value="">Any experience</option><option value="0-1">Asks 0–1 yrs</option><option value="2">Asks 2 yrs</option><option value="ns">Not stated</option></select>
     <select id="city" aria-label="City"><option value="">All cities</option></select>
     <select id="co" aria-label="Company"><option value="">All companies</option></select>
     <label class="tog"><input type="checkbox" id="onlyNew"> New only</label>
